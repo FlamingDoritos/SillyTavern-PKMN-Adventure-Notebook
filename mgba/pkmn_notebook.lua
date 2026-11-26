@@ -12,7 +12,7 @@
       SillyTavern "PKMN Adventure Notebook" extension.
 ]]
 
-local VERSION = "1.4.3"
+local VERSION = "1.5.0"
 
 ---------------------------------------------------------------------------------------------------
 -- Paths & config
@@ -710,6 +710,70 @@ local function findGenderTable(speciesNames, speciesTable)
   return nil
 end
 
+-- Species abilities live in the same base-stats / species-info struct as the gender ratio.
+-- Vanilla: two u8 at +22/+23 of a 28-byte struct. Expansions: u16 abilities[2..3] somewhere in a
+-- bigger struct. Candidates are checked against well-known species (starters, Pikachu ...).
+local ABILITY_ANCHORS = {
+  BULBASAUR = "OVERGROW", CHARMANDER = "BLAZE", SQUIRTLE = "TORRENT", CHIKORITA = "OVERGROW",
+  CYNDAQUIL = "BLAZE", TOTODILE = "TORRENT", TREECKO = "OVERGROW", TORCHIC = "BLAZE", MUDKIP = "TORRENT",
+  PIKACHU = "STATIC", MAGIKARP = "SWIFT SWIM", GASTLY = "LEVITATE", ZUBAT = "INNER FOCUS",
+  KOFFING = "LEVITATE", RATTATA = "RUN AWAY", CATERPIE = "SHIELD DUST", WEEDLE = "SHIELD DUST",
+}
+local function findAbilityFields(gt, speciesNames, abilityNames)
+  if not gt or not abilityNames or not next(abilityNames) then return nil end
+  local function valid(v) local n = abilityNames[v]; return v ~= 0 and n and n ~= "?" and not n:match("^%-+$") end
+  local ids, anchors = {}, {}
+  for i = 1, 1500 do
+    local n = speciesNames[i]
+    if n and n ~= "?" then
+      ids[#ids + 1] = i
+      local want = ABILITY_ANCHORS[n:upper()]
+      if want then anchors[#anchors + 1] = { id = i, want = want } end
+    end
+  end
+  if #ids < 40 then return nil end
+  local function rd(e, w) if w == 1 then return ru8(e) end local a, b = ru8(e), ru8(e + 1); return a and b and (a | (b << 8)) end
+  local function try(off, w, slots, minShare)
+    local ok, distinct, nd = 0, {}, 0
+    for _, i in ipairs(ids) do
+      local e = gt.base + i * gt.stride + off
+      local v0 = rd(e, w)
+      if v0 and valid(v0) then
+        local good = true
+        for k = 1, slots - 1 do local v = rd(e + k * w, w); if not v or (v ~= 0 and not valid(v)) then good = false end end
+        if good then ok = ok + 1; if not distinct[v0] then distinct[v0] = true; nd = nd + 1 end end
+      end
+    end
+    if ok < #ids * (minShare or 0.95) or nd < 20 then return nil end
+    local hits = 0
+    for _, a in ipairs(anchors) do
+      local e = gt.base + a.id * gt.stride + off
+      for k = 0, slots - 1 do
+        local v = rd(e + k * w, w)
+        if v and abilityNames[v] and abilityNames[v]:upper() == a.want then hits = hits + 1; break end
+      end
+    end
+    return hits
+  end
+  local need = math.min(2, #anchors)
+  if gt.stride == 28 then
+    local h = try(22, 1, 2, 0.8)  -- junk/placeholder species entries are common in old binary hacks
+    -- a header-pointed vanilla struct needs no anchor (some hacks change every ability)
+    if h and (h >= need or gt.how == "header") then return { base = gt.base, stride = 28, off = 22, width = 1, slots = 2 } end
+  end
+  if #anchors < 2 then return nil end
+  local best, bestHits = nil, 1
+  for _, cfg in ipairs({ { 2, 3 }, { 2, 2 }, { 1, 2 } }) do
+    local w, slots = cfg[1], cfg[2]
+    for off = 0, math.min(gt.stride, 200) - w * slots, (w == 2) and 2 or 1 do
+      local h = try(off, w, slots)
+      if h and h > bestHits then best, bestHits = { base = gt.base, stride = gt.stride, off = off, width = w, slots = slots }, h end
+    end
+    if best then return best end
+  end
+  return best
+end
+
 local function extractRomData(family)
   local t0 = os.clock()
   local D = { species = {}, moves = {}, abilities = {}, items = {}, types = {}, mapsecs = {}, trainerClasses = {}, trainers = {}, found = {} }
@@ -828,6 +892,25 @@ local function extractRomData(family)
     D.found.gender = string.format("%s @0x%06X stride %d +%d", gt.how, gt.base, gt.stride, gt.off)
   else
     D.found.gender = "not found"
+  end
+
+  -- Species abilities
+  D.speciesAbilities = {}
+  local af = gt and findAbilityFields(gt, D.species, D.abilities)
+  if af then
+    local n = 0
+    for i in pairs(D.species) do
+      local e = af.base + i * af.stride + af.off
+      local list = {}
+      for k = 0, af.slots - 1 do
+        local v = (af.width == 1) and ru8(e + k) or ((ru8(e + 2 * k) or 0) | ((ru8(e + 2 * k + 1) or 0) << 8))
+        list[k + 1] = v or 0
+      end
+      D.speciesAbilities[i] = list; n = n + 1
+    end
+    D.found.speciesAbilities = string.format("@0x%06X stride %d +%d (%dx u%d)", af.base, af.stride, af.off, af.slots, af.width * 8)
+  else
+    D.found.speciesAbilities = "not found"
   end
 
   -- Raw class-name bytes (to recognise "LEADER ROXANNE" in battle text)
@@ -1009,6 +1092,16 @@ local function monGender(m)
   return ((m.pid & 0xFF) < r) and "female" or "male"
 end
 
+local function monAbility(m)
+  if m.isEgg or not DATA or not DATA.speciesAbilities then return nil end
+  local list = DATA.speciesAbilities[m.species]
+  if not list then return nil end
+  local id = list[(m.abilityNum or 0) + 1]
+  if not id or id == 0 then id = list[1] end
+  local n = id and id ~= 0 and abilityName(id)
+  return n and titleCase(n) or nil
+end
+
 local function monPublic(m)
   local moves = {}
   for _, mv in ipairs(m.moves) do if mv ~= 0 then moves[#moves + 1] = titleCase(moveName(mv)) end end
@@ -1025,7 +1118,7 @@ local function monPublic(m)
     slot = m.slot, species = titleCase(m.speciesName), speciesId = m.species, nickname = titleCase(m.nickname or ""),
     name = monShort(m), level = m.level, hp = m.hp, maxHP = m.maxHP, status = status, isEgg = m.isEgg,
     item = (m.item ~= 0) and titleCase(itemName(m.item)) or nil, moves = setmetatable(moves, json.arrayMT),
-    nature = NATURES[m.nature], shiny = m.shiny or nil, gender = monGender(m),
+    nature = NATURES[m.nature], shiny = m.shiny or nil, gender = monGender(m), ability = monAbility(m),
     metAt = mapsecName(m.metLocation) and titleCase(mapsecName(m.metLocation)) or nil, metLevel = m.metLevel,
     friendship = m.friendship,
   }
@@ -1301,6 +1394,13 @@ local function storagePids()
   return set
 end
 local PCSET = nil
+-- Pokémon missing from the party are only reported after a grace period: the game rewrites a
+-- party slot while it works on it (switching in battle, healing, form changes), and a read
+-- that lands in the middle of that looked like the Pokémon leaving and rejoining.
+local GHOSTS = {}
+local GHOST_FRAMES = 180
+local UNSTABLE = 0       -- consecutive snapshots with a party slot that failed to decode
+local OUTSPECIES = {}    -- species of each Pokémon outside battle (battle forms / Mega revert)
 
 local function readLayoutId()
   if not P.mapHeader then return nil end
@@ -1317,9 +1417,10 @@ local function takeSnapshot()
   local count = r8(P.partyCount)
   if count > 6 then count = 6 end
   local party = readParty(P.party, count)
+  if #party < count then party = readParty(P.party, count) end
   local loc = readLocation()
   local snap = {
-    player = player, tid = tid, party = party, badges = readBadges(),
+    player = player, tid = tid, party = party, badges = readBadges(), partyBroken = #party < count,
     location = loc, loc = loc and loc.name, money = readMoney(), layout = readLayoutId(),
   }
   local okBag, bag = pcall(readBag, snap.badges ~= 0 or #party >= 2)
@@ -1500,6 +1601,11 @@ local function diffParty(old, new)
   -- arrivals
   for _, m in ipairs(new) do
     local o = oldBy[m.key]
+    if not o and GHOSTS[m.key] then
+      -- it was only briefly unreadable / away: not a real departure
+      o = GHOSTS[m.key].mon
+      GHOSTS[m.key] = nil
+    end
     if not o then
       if not PENDING_CATCH and BATTLE then
         -- caught mid-battle: the mon is copied to the party before the battle is over
@@ -1526,10 +1632,16 @@ local function diffParty(old, new)
         local hn = NATURES[m.nature]
         addEvent("hatch", string.format("An Egg hatched into %s%s!", titleCase(m.speciesName), hn and (" (" .. hn .. " nature)") or ""), 2,
           { species = titleCase(m.speciesName), nature = hn })
-      elseif o.species ~= m.species and not m.isEgg then
-        addEvent("evolution", string.format("%s evolved into %s!", monShort(o), titleCase(m.speciesName)), 2,
-          { from = titleCase(o.speciesName), to = titleCase(m.speciesName) })
+      elseif not m.isEgg and not BATTLE then
+        -- compare with the species it had outside battle; same name = just a form change
+        local before = OUTSPECIES[m.key] or o.species
+        local beforeName = speciesName(before)
+        if before ~= m.species and titleCase(beforeName or "") ~= titleCase(m.speciesName or "") then
+          addEvent("evolution", string.format("%s evolved into %s!", (m.nickname ~= "" and titleCase(m.nickname) ~= titleCase(m.speciesName)) and titleCase(m.nickname) or titleCase(beforeName or "?"), titleCase(m.speciesName)), 2,
+            { from = titleCase(beforeName or "?"), to = titleCase(m.speciesName) })
+        end
       end
+      if not BATTLE and not m.isEgg then OUTSPECIES[m.key] = m.species end
       if m.level > o.level and not m.isEgg then
         addEvent("level_up", string.format("%s grew to Lv%d", name, m.level), (m.level % 10 == 0) and 2 or 1,
           { name = name, level = m.level, from = o.level })
@@ -1563,10 +1675,18 @@ local function diffParty(old, new)
       end
     end
   end
-  -- departures
-  local nowInPC = nil
+  -- departures: wait a little (and until the battle is over) before believing them
   for _, o in ipairs(old) do
-    if not newBy[o.key] then
+    if not newBy[o.key] and not GHOSTS[o.key] then GHOSTS[o.key] = { mon = o, frame = FRAME } end
+  end
+  local nowInPC = nil
+  for key, g in pairs(GHOSTS) do
+    if newBy[key] then
+      GHOSTS[key] = nil
+    elseif not BATTLE and FRAME - g.frame >= GHOST_FRAMES then
+      GHOSTS[key] = nil
+      OUTSPECIES[key] = nil
+      local o = g.mon
       if nowInPC == nil then nowInPC = storagePids() or false end
       if nowInPC and nowInPC[o.pid] then
         addEvent("pc_deposit", string.format("Deposited %s (Lv%d) in the PC", monDisplayName(o), o.level), 1,
@@ -1982,6 +2102,7 @@ local function tick()
     S = snap
     BATTLE = nil
     PENDING_CATCH = nil
+    GHOSTS, OUTSPECIES = {}, {}
     local verb = (#ADV.events == 0) and "began" or "resumed"
     addEvent("session", string.format("%s's adventure %s at %s. Party: %s", titleCase(snap.player), verb, snap.loc or "?", #snap.party > 0 and partySummary(snap.party) or "none yet"), 0,
       { party = partySummary(snap.party), badges = popcount(snap.badges) })
@@ -2007,6 +2128,14 @@ local function tick()
     local enemies = readParty(P.enemy, 6)
     if #enemies > 0 then BATTLE.enemies = enemies end
   end
+  end
+
+  -- a slot that is being rewritten right now does not decode: keep the last good party
+  if snap.partyBroken and S and UNSTABLE < 30 then
+    UNSTABLE = UNSTABLE + 1
+    snap.party = S.party
+  else
+    UNSTABLE = 0
   end
 
   diffSnapshot(S, snap)
@@ -2440,6 +2569,7 @@ local function onGameStart()
   BAG.regions, BAG.lastScan, BAG.itemMax = nil, -100000, 0
   for i in pairs(DATA.items or {}) do if i + 1 > BAG.itemMax then BAG.itemMax = i + 1 end end
   PCSET, SHOP = nil, nil
+  GHOSTS, OUTSPECIES, UNSTABLE = {}, {}, 0
   pcall(loadMarts)
   GAME.file, GAME.fileTries = nil, 0
   local okName, name = pcall(findRomFileName)

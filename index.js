@@ -6,7 +6,7 @@
 
 const MODULE = 'pkmn_notebook';
 const PROMPT_KEY = 'PKMN_ADVENTURE_NOTEBOOK';
-const VERSION = '1.4.3';
+const VERSION = '1.5.0';
 
 // Same values as SillyTavern's extension_prompt_types / extension_prompt_roles
 const POS = { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 };
@@ -93,6 +93,7 @@ const DEFAULT_SETTINGS = {
     milestoneCount: 20,
     partyStyle: 'detailed',
     includeGender: true,
+    includeAbility: true,
     includeNature: true,
     includeEventTimes: true,
     partyEventNatures: true,
@@ -132,6 +133,7 @@ function settings() {
     for (const [k, v] of Object.entries(DEFAULT_PROMPT)) if (s.prompt[k] === undefined) s.prompt[k] = v;
     for (const k of Object.keys(CATEGORIES)) if (s.categories[k] === undefined) s.categories[k] = k !== 'session';
     if (s.includeGender === undefined) s.includeGender = true;
+    if (s.includeAbility === undefined) s.includeAbility = true;
     if (s.includeNature === undefined) s.includeNature = true;
     if (s.includeEventTimes === undefined) s.includeEventTimes = true;
     if (s.partyEventNatures === undefined) s.partyEventNatures = true;
@@ -391,10 +393,11 @@ function partyText(st, style) {
         if (nick) tags.push(p.species);
         if (s.includeGender && p.gender) tags.push(p.gender);
         const name = nick ? `${p.nickname}${tags.length ? ` (${tags.join(', ')})` : ''}` : `${p.species}${tags.length ? ` (${tags.join(', ')})` : ''}`;
-        if (style === 'short') return `- ${name} Lv${p.level}${s.includeNature && p.nature ? `, ${p.nature} nature` : ''}${p.shiny ? ', shiny' : ''}`;
+        if (style === 'short') return `- ${name} Lv${p.level}${s.includeNature && p.nature ? `, ${p.nature} nature` : ''}${s.includeAbility && p.ability ? `, ${p.ability}` : ''}${p.shiny ? ', shiny' : ''}`;
         const bits = [`Lv${p.level}`, `${p.hp}/${p.maxHP} HP`];
         if (p.status) bits.push(p.status === 'FNT' ? 'fainted' : p.status);
         if (s.includeNature && p.nature) bits.push(`${p.nature} nature`);
+        if (s.includeAbility && p.ability) bits.push(`ability ${p.ability}`);
         if (p.shiny) bits.push('shiny');
         if (p.item) bits.push(`holding ${p.item}`);
         let line = `- ${name}: ${bits.join(', ')}`;
@@ -711,6 +714,7 @@ function panelHtml() {
         </div>
         <div class="pkmn-cats">
           <label class="checkbox_label"><input type="checkbox" id="pkmn_inc_gender"> Gender in party list</label>
+          <label class="checkbox_label"><input type="checkbox" id="pkmn_inc_ability"> Ability in party list</label>
           <label class="checkbox_label"><input type="checkbox" id="pkmn_inc_nature"> Nature in party list</label>
           <label class="checkbox_label" title="The play time shown before each event, e.g. (12:34). Applies to the prompt, macros and what is sent to the AI."><input type="checkbox" id="pkmn_inc_times"> Play time next to events</label>
         </div>
@@ -906,6 +910,7 @@ function renderNotebook() {
     $('#pkmn_ai_text').val(advAI?.text || '');
     $('#pkmn_ai_info').text(advAI?.updated ? `Last written by the AI: ${new Date(advAI.updated).toLocaleString()} — edit freely, it is used as-is.` : 'Not written yet.');
     $('#pkmn_inc_gender').prop('checked', !!s.includeGender);
+    $('#pkmn_inc_ability').prop('checked', !!s.includeAbility);
     $('#pkmn_inc_nature').prop('checked', !!s.includeNature);
     $('#pkmn_inc_times').prop('checked', s.includeEventTimes !== false);
     $('.pkmn_cat').each(function () { $(this).prop('checked', s.categories[$(this).data('cat')] !== false); });
@@ -997,6 +1002,7 @@ function partyCardsHtml(st, compact) {
         const shiny = p.shiny ? SHINY_ICON : '';
         const details = [];
         if (!p.isEgg && p.nature) details.push(`${esc(p.nature)} nature`);
+        if (!p.isEgg && p.ability) details.push(`<span title="Ability">${esc(p.ability)}</span>`);
         if (!compact) {
             details.push(`${p.hp}/${p.maxHP} HP`);
             if (p.item) details.push(esc(p.item));
@@ -1176,6 +1182,7 @@ function bind() {
         a.ai = { ...(a.ai || {}), text: this.value, updated: a.ai?.updated || Date.now() }; save(); renderPreview();
     });
     $('#pkmn_inc_gender').on('change', function () { settings().includeGender = this.checked; save(); renderPreview(); });
+    $('#pkmn_inc_ability').on('change', function () { settings().includeAbility = this.checked; save(); renderPreview(); });
     $('#pkmn_inc_nature').on('change', function () { settings().includeNature = this.checked; save(); renderPreview(); });
     $('#pkmn_inc_times').on('change', function () { settings().includeEventTimes = this.checked; save(); renderPreview(); });
     $p.on('change', '.pkmn_cat', function () { settings().categories[$(this).data('cat')] = this.checked; save(); renderPreview(); });

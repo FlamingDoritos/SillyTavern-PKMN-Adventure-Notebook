@@ -77,8 +77,8 @@ The extension connects to the game by itself and syncs every 5 seconds. The dot 
 | **Placement** | Before Main Prompt / After Main Prompt / In-chat @ Depth, with a System, User or Assistant role. Same as Author's Note. |
 | **Frequency** | Insert every N user messages (0 = off, 1 = always). Shows a countdown like Author's Note. |
 | **Include in World Info scanning** | Lets lorebook entries trigger on the notebook text. |
-| **Current party** | Your team at a glance: gender (♂ / ♀ / ∅), nature, HP, and a gold sparkle next to the level of shiny Pokémon. |
-| **What goes into the notebook** | How many recent events and milestones to include, the minimum importance, how detailed the party is, whether to include **gender** and **nature**, whether to show the **play time next to events** (also applies to what the AI gets), and which kinds of events to include. |
+| **Current party** | Your team at a glance: gender (♂ / ♀ / ∅), nature, ability, HP, and a gold sparkle next to the level of shiny Pokémon. |
+| **What goes into the notebook** | How many recent events and milestones to include, the minimum importance, how detailed the party is, whether to include **gender**, **nature** and **ability**, whether to show the **play time next to events** (also applies to what the AI gets), and which kinds of events to include. |
 | **Preview** | Exactly what will be sent, with a token count. |
 
 ### Log tab
@@ -117,7 +117,7 @@ Browse what the script read out of the ROM: Pokémon, moves, abilities, items, t
 | PC | *Deposited Ziggy (Lv8) in the PC* · *Withdrew Ziggy (Lv8) from the PC* |
 | Poké Mart | *Visited the Poké Mart in Oldale Town and bought some Potions and a Repel*. Quantities are generalized: 1 = "a", 2–5 = "some", more = "many". Sales are noted too. A Mart is recognized after the first purchase made in it; from then on, visits without buying are logged as well. |
 | Key items | *Obtained the Mach Bike (key item)* |
-| Live state | location, party (HP, status, moves, gender, nature, shiny, item, where met), badges, money, play time, current battle |
+| Live state | location, party (HP, status, moves, gender, nature, ability, shiny, item, where met), badges, money, play time, current battle |
 
 ## How it works with romhacks
 **Names.** Pokémon, moves, items, abilities, types, maps, trainers and trainer classes are read straight out of the ROM. The script tries, in order:
