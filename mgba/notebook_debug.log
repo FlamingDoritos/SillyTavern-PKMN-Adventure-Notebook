@@ -1,4 +1,4 @@
-14:04:26 script start, version 1.5.0, Lua 5.4, dir /home/claude/sillytavern-pkmn-adventure-notebook/mgba/
-14:04:26 callbacks registered
-14:04:26 WARN Could not open port 8888: mock (is another copy of the script running?)
-14:04:26 PKMN Adventure Notebook 1.5.0 loaded - waiting for a game.
+14:10:24 script start, version 1.6.0, Lua 5.4, dir /home/claude/sillytavern-pkmn-adventure-notebook/mgba/
+14:10:24 callbacks registered
+14:10:24 WARN Could not open port 8888: mock (is another copy of the script running?)
+14:10:24 PKMN Adventure Notebook 1.6.0 loaded - waiting for a game.

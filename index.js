@@ -6,7 +6,7 @@
 
 const MODULE = 'pkmn_notebook';
 const PROMPT_KEY = 'PKMN_ADVENTURE_NOTEBOOK';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
 // Same values as SillyTavern's extension_prompt_types / extension_prompt_roles
 const POS = { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 };
@@ -58,7 +58,7 @@ const CATEGORIES = {
     trainer: { label: 'Trainer battles', types: ['battle_won', 'battle_lost', 'battle_draw', 'battle_end'] },
     wild: { label: 'Wild encounters', types: ['wild_encounter', 'wild_defeated', 'wild_fled', 'wild_escaped'] },
     party: { label: 'Catches & party', types: ['catch', 'party_join', 'party_leave', 'hatch', 'nickname', 'pc_deposit', 'pc_withdraw'] },
-    items: { label: 'Shopping & key items', types: ['shop', 'key_item'] },
+    items: { label: 'Items, shopping & key items', types: ['shop', 'key_item', 'item_use', 'item_hold'] },
     heal: { label: 'Healing', types: ['heal'] },
     growth: { label: 'Level-ups & evolutions', types: ['level_up', 'evolution'] },
     moves: { label: 'Moves learned', types: ['move_learned'] },
@@ -76,7 +76,7 @@ const TYPE_ICONS = {
     catch: 'fa-circle-dot', party_join: 'fa-user-plus', party_leave: 'fa-user-minus', hatch: 'fa-egg', nickname: 'fa-tag',
     level_up: 'fa-arrow-up', evolution: 'fa-dna', move_learned: 'fa-bolt', faint: 'fa-heart-crack', badge: 'fa-medal',
     champion: 'fa-crown', note: 'fa-pen', manual: 'fa-pen-nib', session: 'fa-gamepad',
-    heal: 'fa-kit-medical', pc_deposit: 'fa-box-archive', pc_withdraw: 'fa-box-open', shop: 'fa-store', key_item: 'fa-key',
+    heal: 'fa-kit-medical', pc_deposit: 'fa-box-archive', pc_withdraw: 'fa-box-open', shop: 'fa-store', key_item: 'fa-key', item_use: 'fa-prescription-bottle-medical', item_hold: 'fa-hand-holding',
 };
 
 const DEFAULT_PROMPT = { position: POS.IN_PROMPT, depth: 4, role: ROLE.SYSTEM, interval: 1, scan: false };

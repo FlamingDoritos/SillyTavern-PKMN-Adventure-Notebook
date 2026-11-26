@@ -117,6 +117,7 @@ Browse what the script read out of the ROM: Pokémon, moves, abilities, items, t
 | PC | *Deposited Ziggy (Lv8) in the PC* · *Withdrew Ziggy (Lv8) from the PC* |
 | Poké Mart | *Visited the Poké Mart in Oldale Town and bought some Potions and a Repel*. Quantities are generalized: 1 = "a", 2–5 = "some", more = "many". Sales are noted too. A Mart is recognized after the first purchase made in it; from then on, visits without buying are logged as well. |
 | Key items | *Obtained the Mach Bike (key item)* |
+| Items used | *Used a Potion on Raspberry* · *Used a Rare Candy on Eeriko* · *Gave a Leftovers to Ziggy to hold* · *Used an X Attack in battle*. Only items taken from **your** bag count, so an opponent healing their own Pokémon is never logged. Field items that don't touch a Pokémon (Repel, Escape Rope) aren't logged. |
 | Live state | location, party (HP, status, moves, gender, nature, ability, shiny, item, where met), badges, money, play time, current battle |
 
 ## How it works with romhacks

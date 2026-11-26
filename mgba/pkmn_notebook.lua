@@ -12,7 +12,7 @@
       SillyTavern "PKMN Adventure Notebook" extension.
 ]]
 
-local VERSION = "1.5.0"
+local VERSION = "1.6.0"
 
 ---------------------------------------------------------------------------------------------------
 -- Paths & config
@@ -1013,14 +1013,14 @@ local function decodeMon(raw)
   end
   local chk = string.unpack("<I2", raw, 29)
   local sel = SUBSTRUCT[pid % 24]
-  local G, A, M = sel[1] * 3, sel[2] * 3, sel[4] * 3
+  local G, A, E, M = sel[1] * 3, sel[2] * 3, sel[3] * 3, sel[4] * 3
   if (sum & 0xFFFF) ~= chk then
     -- Some hacks (CFRU "unencrypted" option, e.g. Pokemon Odyssey) store the data in plain order without checksum
     if chk ~= 0 then return nil end
     local lvl, hp, maxHP = raw:byte(85), string.unpack("<I2", raw, 87), string.unpack("<I2", raw, 89)
     if lvl < 1 or lvl > 100 or maxHP == 0 or hp > maxHP then return nil end
     for i = 0, 11 do w[i] = string.unpack("<I4", raw, 33 + i * 4) end
-    G, A, M = 0, 3, 9
+    G, A, E, M = 0, 3, 6, 9
     local sp = w[0] & 0xFFFF
     if sp == 0 or not (DATA and DATA.species and DATA.species[sp]) then return nil end
   end
@@ -1043,6 +1043,9 @@ local function decodeMon(raw)
     level = raw:byte(85),
     hp = string.unpack("<I2", raw, 87),
     maxHP = string.unpack("<I2", raw, 89),
+    ppBonus = w[G + 2] & 0xFF,
+    ppSum = (w[A + 2] & 0xFF) + ((w[A + 2] >> 8) & 0xFF) + ((w[A + 2] >> 16) & 0xFF) + (w[A + 2] >> 24),
+    evSum = (w[E] & 0xFF) + ((w[E] >> 8) & 0xFF) + ((w[E] >> 16) & 0xFF) + (w[E] >> 24) + (w[E + 1] & 0xFF) + ((w[E + 1] >> 8) & 0xFF),
   }
   m.speciesName = speciesName(species)
   m.nickname = m.nickRaw
@@ -1299,14 +1302,14 @@ local function headerPockets()
   local off = pcOff + c[5] * 4
   local regions = {}
   for i = 0, 4 do
-    if c[i] > 0 then regions[#regions + 1] = { off = off, n = c[i], rel = true, key = (i == 1) } end
+    if c[i] > 0 then regions[#regions + 1] = { off = off, n = c[i], rel = true, key = (i == 1), pocket = i } end
     off = off + c[i] * 4
   end
   return regions
 end
 
 local function readRegions(regions, key)
-  local items, keys, used, bad = {}, {}, 0, 0
+  local items, keys, used, bad, pockets = {}, {}, 0, 0, {}
   local b1 = sb1()
   for _, reg in ipairs(regions) do
     local base = reg.rel and (b1 and b1 + reg.off) or (not reg.rel and reg.off)
@@ -1319,6 +1322,7 @@ local function readRegions(regions, key)
           if id < BAG.itemMax and q >= 1 and q <= 999 then
             items[id] = (items[id] or 0) + q; used = used + 1
             if reg.key then keys[id] = true end
+            if reg.pocket then pockets[id] = reg.pocket end
           else
             bad = bad + 1
           end
@@ -1326,7 +1330,7 @@ local function readRegions(regions, key)
       end
     end
   end
-  return items, keys, used, bad
+  return items, keys, used, bad, pockets
 end
 
 local function scanForBag(key)
@@ -1376,8 +1380,8 @@ local function readBag(progressed)
     end
     if not BAG.regions then return nil end
   end
-  local items, keys = readRegions(BAG.regions, key)
-  return { items = items, keys = keys, gen = BAG.gen }
+  local items, keys, _, _, pockets = readRegions(BAG.regions, key)
+  return { items = items, keys = keys, pockets = pockets, gen = BAG.gen }
 end
 
 -- PC boxes (gPokemonStoragePtr sits right after gSaveBlock2Ptr): set of personality values
@@ -1810,6 +1814,121 @@ local function diffItems(old, new)
   SHOP.seq = addEvent("shop", shopText(SHOP), 1, data)
 end
 
+---------------------------------------------------------------------------------------------------
+-- Items used on your Pokémon: an item leaves YOUR bag (not sold, not a Poké Ball / TM / key item)
+-- and one of your Pokémon changes the matching way (HP, status, level, evolution, PP, EVs, held
+-- item). Opponents' items never touch your bag, so trainers healing their team are not logged.
+---------------------------------------------------------------------------------------------------
+local ITEMUSE = { pending = {}, effects = {} }
+local USE_WINDOW = 2400     -- frames an item may wait for its effect (a battle turn can be long)
+local EFFECT_WINDOW = 300   -- effects seen just before the bag changed (field use)
+
+local function usableItem(id, bag)
+  local pocket = bag.pockets and bag.pockets[id]
+  if pocket == 1 or pocket == 2 or pocket == 3 then return false end
+  if DATA.keyItems and DATA.keyItems[id] then return false end
+  local n = (itemName(id) or ""):upper()
+  if n == "" or n:match("BALL$") or n:match("^TM%s*%d") or n:match("^HM%s*%d") then return false end
+  return true
+end
+
+-- which effect an item is expected to have, from its name
+local function preferredKind(id)
+  local n = (itemName(id) or ""):upper()
+  if n:match("CANDY") then return "level" end
+  if n:match("STONE") or n:match("SCALE") or n:match("COAT") or n:match("UPGRADE") or n:match("DISC") or n:match("TOOTH") then return "evo" end
+  if n:match("ETHER") or n:match("ELIXIR") or n:match("^PP ") then return "pp" end
+  if n == "HP UP" or n:match("PROTEIN") or n:match("IRON") or n:match("CALCIUM") or n:match("ZINC") or n:match("CARBOS") or n:match("WING") then return "ev" end
+  if n:match("HEAL") or n:match("ANTIDOTE") or n:match("AWAKENING") or n:match("BURN") or n:match("ICE HEAL") or n:match("PARLYZ") or n:match("PARALYZ") then return "status" end
+  return "hp"
+end
+
+local function partyEffects(old, new)
+  local oldBy = indexByKey(old)
+  local out = {}
+  for _, m in ipairs(new) do
+    local o = oldBy[m.key]
+    if o and not m.isEgg and not o.isEgg then
+      local k = {}
+      if m.level > o.level then k.level = true end
+      if m.hp > o.hp and o.maxHP == m.maxHP then k.hp = true end
+      if (o.status or 0) ~= 0 and (m.status or 0) == 0 and m.hp > 0 then k.status = true end
+      if o.hp == 0 and m.hp > 0 then k.hp = true; k.revive = true end
+      if o.species ~= m.species and not BATTLE and titleCase(o.speciesName or "") ~= titleCase(m.speciesName or "") then k.evo = true end
+      if (m.ppSum or 0) > (o.ppSum or 0) or (m.ppBonus or 0) ~= (o.ppBonus or 0) then k.pp = true end
+      if (m.evSum or 0) > (o.evSum or 0) and m.level == o.level then k.ev = true end
+      if m.item ~= o.item and m.item ~= 0 then k.held = m.item end
+      if next(k) then out[#out + 1] = { mon = m, kinds = k, frame = FRAME } end
+    end
+  end
+  return out
+end
+
+local function logItemUse(p, eff)
+  local target = monShort(eff.mon)
+  local what = itemPhrase(p.id, p.n)
+  if eff.kinds.held == p.id then
+    addEvent("item_hold", string.format("Gave %s to %s to hold", what, target), 0,
+      { item = titleCase(itemName(p.id)), target = target })
+    return
+  end
+  local imp = (eff.kinds.level or eff.kinds.evo or eff.kinds.revive) and 1 or 0
+  addEvent("item_use", string.format("Used %s on %s%s", what, target, p.battle and " in battle" or ""), imp,
+    { item = titleCase(itemName(p.id)), target = target, battle = p.battle or nil, count = p.n })
+end
+
+-- best effect for an item: its own held-item change, then the expected kind, then anything
+local function takeEffect(p)
+  local want = preferredKind(p.id)
+  local best, bi, score = nil, nil, 0
+  for i, e in ipairs(ITEMUSE.effects) do
+    local sc
+    if p.battle and e.frame < p.frame - 60 then sc = -1   -- in battle the item leaves the bag first
+    elseif e.kinds.held == p.id then sc = 10
+    elseif e.kinds.held then sc = 0
+    elseif e.kinds[want] then sc = 5
+    elseif want ~= "level" and e.kinds.level then sc = 1   -- a level-up's HP gain is not a Potion
+    else sc = 2 end
+    if sc > score then best, bi, score = e, i, sc end
+  end
+  if best then table.remove(ITEMUSE.effects, bi) end
+  return best
+end
+
+local function diffItemUse(old, new)
+  for _, e in ipairs(partyEffects(old.party, new.party)) do ITEMUSE.effects[#ITEMUSE.effects + 1] = e end
+  if old.bag and new.bag and old.bag.gen == new.bag.gen then
+    local dm = (new.money and old.money) and (new.money - old.money) or 0
+    if dm <= 0 then   -- money up + items down = selling
+      for id, q in pairs(old.bag.items) do
+        local d = q - (new.bag.items[id] or 0)
+        if d > 0 and d <= 10 and usableItem(id, old.bag) then
+          ITEMUSE.pending[#ITEMUSE.pending + 1] = { id = id, n = d, frame = FRAME, battle = BATTLE and true or nil }
+        end
+      end
+    end
+  end
+  -- match items with effects
+  local keep = {}
+  for _, p in ipairs(ITEMUSE.pending) do
+    local e = takeEffect(p)
+    if e then logItemUse(p, e)
+    elseif FRAME - p.frame < USE_WINDOW or BATTLE then keep[#keep + 1] = p
+    elseif p.battle then
+      -- X items, Guard Spec. ... change nothing we can see in the party
+      addEvent("item_use", string.format("Used %s in battle", itemPhrase(p.id, p.n)), 0,
+        { item = titleCase(itemName(p.id)), battle = true, count = p.n })
+    end
+    -- otherwise a field item (Repel, Escape Rope ...) or a tossed item: not used on a Pokémon
+  end
+  ITEMUSE.pending = keep
+  local fresh = {}
+  for _, e in ipairs(ITEMUSE.effects) do
+    if FRAME - e.frame < EFFECT_WINDOW or (BATTLE and #ITEMUSE.pending > 0) then fresh[#fresh + 1] = e end
+  end
+  ITEMUSE.effects = fresh
+end
+
 local function diffSnapshot(old, new)
   -- location
   if new.location and (not old.location or new.location.name ~= old.location.name) then
@@ -1836,6 +1955,8 @@ local function diffSnapshot(old, new)
   diffParty(old.party, new.party)
   local okItems, errItems = pcall(diffItems, old, new)
   if not okItems then dbg("diffItems: " .. tostring(errItems)) end
+  local okUse, errUse = pcall(diffItemUse, old, new)
+  if not okUse then dbg("diffItemUse: " .. tostring(errUse)) end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -2103,6 +2224,7 @@ local function tick()
     BATTLE = nil
     PENDING_CATCH = nil
     GHOSTS, OUTSPECIES = {}, {}
+    ITEMUSE = { pending = {}, effects = {} }
     local verb = (#ADV.events == 0) and "began" or "resumed"
     addEvent("session", string.format("%s's adventure %s at %s. Party: %s", titleCase(snap.player), verb, snap.loc or "?", #snap.party > 0 and partySummary(snap.party) or "none yet"), 0,
       { party = partySummary(snap.party), badges = popcount(snap.badges) })
@@ -2570,6 +2692,7 @@ local function onGameStart()
   for i in pairs(DATA.items or {}) do if i + 1 > BAG.itemMax then BAG.itemMax = i + 1 end end
   PCSET, SHOP = nil, nil
   GHOSTS, OUTSPECIES, UNSTABLE = {}, {}, 0
+  ITEMUSE = { pending = {}, effects = {} }
   pcall(loadMarts)
   GAME.file, GAME.fileTries = nil, 0
   local okName, name = pcall(findRomFileName)
